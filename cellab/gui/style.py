@@ -7,8 +7,8 @@ ARROW_ICON = (Path(__file__).parent / "arrow_down.svg").as_posix()
 STYLE_SHEET = f"""
 QWidget {{
     color: #e6e6eb;
-    font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    font-size: 12pt;
+    font-family: -apple-system, "SF Pro Text", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    font-size: 15px;
 }}
 QWidget#central {{ background: #16171d; }}
 QFrame#panel, QFrame#gridCard {{
@@ -17,18 +17,18 @@ QFrame#panel, QFrame#gridCard {{
     border-radius: 12px;
 }}
 QLabel {{ background: transparent; }}
-QLabel#title {{ font-size: 20pt; font-weight: 600; }}
-QLabel#subtitle {{ color: #8b8d98; font-size: 11pt; }}
-QLabel#section {{ color: #8b8d98; font-size: 10pt; font-weight: 600; }}
-QLabel#status {{ color: #a9abb6; font-size: 12pt; }}
-QLabel#message {{ color: #a9abb6; font-size: 11pt; }}
+QLabel#title {{ font-size: 26px; font-weight: 600; }}
+QLabel#subtitle {{ color: #8b8d98; font-size: 14px; }}
+QLabel#section {{ color: #8b8d98; font-size: 12px; font-weight: 600; }}
+QLabel#status {{ color: #a9abb6; font-size: 15px; }}
+QLabel#message {{ color: #a9abb6; font-size: 14px; }}
 QLabel#cycle {{
     color: #f4a259;
-    font-size: 12pt;
+    font-size: 15px;
     background: rgba(244, 162, 89, 0.12);
     border: 1px solid rgba(244, 162, 89, 0.35);
     border-radius: 8px;
-    padding: 6px 10px;
+    padding: 8px 12px;
 }}
 
 QPushButton {{
@@ -83,8 +83,8 @@ QPlainTextEdit {{
 }}
 QPlainTextEdit:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
 QPlainTextEdit#testOutput, QPlainTextEdit#nnOutput {{
-    font-family: Consolas, "Courier New", monospace;
-    font-size: 11pt;
+    font-family: "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
+    font-size: 14px;
 }}
 
 QCheckBox {{
