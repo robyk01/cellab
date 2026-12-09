@@ -1,0 +1,30 @@
+{
+  "schema_version": "1.0",
+  "automaton": "game_of_life",
+  "preset_name": "Conway's Game of Life",
+  "num_states": 2,
+  "state_names": [
+    "Dead",
+    "Alive"
+  ],
+  "height": 16,
+  "width": 16,
+  "boundary_mode": "toroidal",
+  "neighborhood": "moore",
+  "num_episodes": 1000,
+  "num_steps": 25,
+  "seed": 42,
+  "init_densities": [
+    0.05,
+    0.1,
+    0.2,
+    0.3,
+    0.5,
+    0.7
+  ],
+  "split_counts": {
+    "train": 700,
+    "val": 150,
+    "test": 150
+  }
+}

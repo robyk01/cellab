@@ -4,17 +4,18 @@ import unittest
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Callable, Dict, List
+from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-    QPlainTextEdit, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
 )
 from PySide6.QtGui import QGuiApplication
 
 from cellab.core.automaton import CellularAutomaton
-from cellab.core.presets import create_automaton, list_presets
+from cellab.core.grid import BoundaryMode
+from cellab.core.presets import create_automaton, list_presets, load_preset
 from cellab.core.storage import StorageManager
 from cellab import nlp
 from .grid_view import GridView
@@ -23,6 +24,8 @@ GRID_SIZE = 40
 MAX_HISTORY = 200  # keep memory bounded while the simulation runs for a long time
 MAX_TRACKED_STATES = 20_000  # cycle detection remembers up to this many grids (~32 MB for 40x40)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DATA_DIR = PROJECT_ROOT / "data"  # written by generate_dataset.py (Deliverable 3)
+SPLIT_NAMES = ("train", "val", "test")
 
 
 @dataclass
@@ -107,6 +110,11 @@ class MainWindow(QMainWindow):
         # Cycle detection: grid state -> first generation it was seen at
         self.seen_states: Dict[bytes, int] = {}
         self.cycle_found = False
+        # Dataset viewer (Deliverable 3): the opened dataset and the episode on screen
+        self.dataset: Optional[dict] = None
+        self.dataset_folder: Optional[Path] = None
+        self.dataset_preset = None
+        self.episode: Optional[int] = None  # None = the grid is not a dataset episode
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
@@ -219,6 +227,40 @@ class MainWindow(QMainWindow):
         side.addLayout(speed_row)
         side.addSpacing(8)
 
+        # Dataset viewer (Deliverable 3, files from generate_dataset.py)
+        side.addWidget(section_label("Dataset"))
+        open_dataset_button = QPushButton("Open dataset…")
+        open_dataset_button.clicked.connect(self.open_dataset_dialog)
+        side.addWidget(open_dataset_button)
+        episode_row = QHBoxLayout()
+        episode_row.setSpacing(8)
+        self.prev_episode_button = QPushButton("◀")
+        self.prev_episode_button.clicked.connect(lambda: self.episode_spin.stepBy(-1))
+        self.episode_spin = QSpinBox()
+        # The arrows are hidden in style.py (NoButtons breaks the layout of a styled QSpinBox)
+        self.episode_spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.episode_spin.setPrefix("Episode ")
+        self.episode_spin.setKeyboardTracking(False)  # load once the number is typed in
+        self.episode_spin.valueChanged.connect(self.load_episode)
+        self.next_episode_button = QPushButton("▶")
+        self.next_episode_button.clicked.connect(lambda: self.episode_spin.stepBy(1))
+        self.random_episode_button = QPushButton("Random")
+        self.random_episode_button.clicked.connect(self.random_episode)
+        episode_row.addWidget(self.prev_episode_button)
+        episode_row.addWidget(self.episode_spin, 1)
+        episode_row.addWidget(self.next_episode_button)
+        episode_row.addWidget(self.random_episode_button)
+        side.addLayout(episode_row)
+        self.dataset_message = QLabel(
+            "Open a dataset.npz from data/&lt;game&gt;/ (made by generate_dataset.py), "
+            "then Play or Step through an episode.", objectName="message",
+        )
+        self.dataset_message.setWordWrap(True)
+        self.dataset_message.setTextFormat(Qt.TextFormat.RichText)
+        side.addWidget(self.dataset_message)
+        self._set_episode_controls_enabled(False)
+        side.addSpacing(8)
+
         # Tests
         side.addWidget(section_label("Tests"))
         tests_button = QPushButton("Run tests")
@@ -303,6 +345,13 @@ class MainWindow(QMainWindow):
         self.seen_states = {self._state_key(): self.generation}
         self.cycle_found = False
         self.cycle_label.hide()
+        # A changed grid is no longer the dataset episode (load_episode sets it again)
+        if self.episode is not None:
+            self._show_dataset_message(
+                f"The grid was changed, so it is no longer episode {self.episode}. "
+                "Pick an episode to load it again."
+            )
+        self.episode = None
 
     def check_for_cycle(self) -> None:
         """Called after every step: has the grid been in this exact state before?"""
@@ -347,6 +396,122 @@ class MainWindow(QMainWindow):
             for state, name in enumerate(self.game.state_names)
         )
         self.status_label.setText(f"Generation {self.generation}   ·   {counts}")
+        if self.episode is not None:
+            self._update_episode_message()
+
+    # ---- dataset viewer (Deliverable 3) ---------------------------------
+
+    def open_dataset_dialog(self) -> None:
+        self.stop()
+        start = DATA_DIR if DATA_DIR.is_dir() else PROJECT_ROOT
+        # Pick the dataset.npz file itself: a folder picker shows the data/ folders empty
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open dataset (data/<automaton>/dataset.npz)", str(start), "Dataset (*.npz)"
+        )
+        if path:
+            self.open_dataset(str(Path(path).parent))
+
+    def open_dataset(self, folder: str) -> None:
+        try:
+            from cellab.dataset import load_dataset  # needs NumPy (requirements-ml.txt)
+        except ImportError:
+            self._show_dataset_message("NumPy is not installed: pip install -r requirements-ml.txt", error=True)
+            return
+        folder_path = Path(folder)
+        if not (folder_path / "dataset.npz").is_file():
+            self._show_dataset_message(
+                f"{folder_path.name} has no dataset.npz. Pick data/game_of_life/dataset.npz, for example.", error=True
+            )
+            return
+        try:
+            dataset = load_dataset(folder_path)
+            preset = load_preset(dataset["metadata"]["automaton"])
+        except Exception as error:  # bad files, unknown automaton, ...
+            self._show_dataset_message(f"Could not open {folder_path.name}: {error}", error=True)
+            return
+
+        self.dataset, self.dataset_folder = dataset, folder_path
+        self.dataset_preset = preset
+        num_episodes = dataset["metadata"]["num_episodes"]
+        self.episode_spin.blockSignals(True)
+        self.episode_spin.setRange(0, num_episodes - 1)
+        self.episode_spin.setValue(0)
+        self.episode_spin.blockSignals(False)
+        self._set_episode_controls_enabled(True)
+        self.load_episode(0)
+
+    def random_episode(self) -> None:
+        if self.dataset is None:
+            return
+        index = random.randrange(self.episode_spin.maximum() + 1)
+        if index == self.episode_spin.value():
+            self.load_episode(index)  # valueChanged would not fire for the same number
+        else:
+            self.episode_spin.setValue(index)
+
+    def load_episode(self, index: int) -> None:
+        """Puts G_0 of the episode on the grid. Play / Step then simulate it with the engine."""
+        if self.dataset is None:
+            return
+        self.stop()
+        meta, arrays = self.dataset["metadata"], self.dataset["arrays"]
+        preset = self.dataset_preset
+
+        self.ca = create_automaton(
+            preset, width=meta["width"], height=meta["height"],
+            initial_matrix=arrays["grids"][index, 0].tolist(),
+            boundary_mode=BoundaryMode(meta["boundary_mode"]),
+        )
+        if preset.name in GAMES:
+            self.game = GAMES[preset.name]
+            self.game_combo.blockSignals(True)  # don't replace the episode with a random grid
+            self.game_combo.setCurrentText(preset.name)
+            self.game_combo.blockSignals(False)
+        else:
+            self.game = self._generic_game(preset.num_states)
+        self._update_legend()
+        self.generation = 0
+        self.reset_cycle_tracking()
+        self.episode = index
+        self.episode_spin.blockSignals(True)  # keep the box in sync when called directly
+        self.episode_spin.setValue(index)
+        self.episode_spin.blockSignals(False)
+        self.refresh()
+
+    def _update_episode_message(self) -> None:
+        """Episode labels, and whether the grid on screen equals the stored generation."""
+        meta, arrays = self.dataset["metadata"], self.dataset["arrays"]
+        e, t, T = self.episode, self.generation, meta["num_steps"]
+
+        stable = int(arrays["stable_step"][e])
+        if arrays["has_cycle"][e]:
+            start, length = int(arrays["cycle_start"][e]), int(arrays["cycle_length"][e])
+            fate = f"stable from generation {stable}" if length == 1 else \
+                f"cycle from generation {start}, period {length}"
+        else:
+            fate = f"no repeat within {T} steps"
+        density = f", density {arrays['init_density'][e]:.2f}" if "init_density" in arrays else ""
+
+        if t <= T:
+            same = arrays["grids"][e, t].tolist() == self.ca.grid.cells
+            check = ('<span style="color:#7cd992">✔ same as the dataset</span>' if same
+                     else '<span style="color:#ff6b6b">✘ differs from the dataset</span>')
+            progress = f"Generation {t} of {T}: {check}"
+        else:
+            progress = f"Generation {t}: past the {T} stored generations"
+
+        self._show_dataset_message(
+            f"<b>{self.dataset_folder.name}</b>, episode {e} ({SPLIT_NAMES[int(arrays['split'][e])]}{density})<br>"
+            f"Label: {fate}<br>{progress}"
+        )
+
+    def _set_episode_controls_enabled(self, enabled: bool) -> None:
+        for widget in (self.prev_episode_button, self.episode_spin,
+                       self.next_episode_button, self.random_episode_button):
+            widget.setEnabled(enabled)
+
+    def _show_dataset_message(self, text: str, error: bool = False) -> None:
+        self.dataset_message.setText(f'<span style="color:#ff6b6b">{text}</span>' if error else text)
 
     # ---- save / load ----------------------------------------------------
 

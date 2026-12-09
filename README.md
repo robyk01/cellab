@@ -49,13 +49,18 @@ cellab/
 │   │   ├── main_window.py  # Window layout and controls
 │   │   ├── grid_view.py    # Widget that draws the grid
 │   │   └── style.py        # Dark theme
+│   ├── dataset.py          # Deliverable 3: dataset generator (NumPy)
 │   └── nlp.py              # Natural language -> rules (placeholder for L13)
 ├── tests/
 │   ├── __init__.py
-│   └── test_automata.py    # Comprehensive unit tests for Deliverable 2
+│   ├── test_automata.py    # Comprehensive unit tests for Deliverable 2
+│   └── test_dataset.py     # Tests for the Deliverable 3 dataset generator
 ├── demo_deliverable2.py    # Live terminal demonstration script
+├── generate_dataset.py     # Builds data/ for Deliverable 3 (see DATASET_CONTRACT.md)
 ├── run_gui.py              # Starts the desktop interface
 ├── requirements.txt        # PySide6 (only needed for the interface)
+├── requirements-ml.txt     # NumPy (only needed for Deliverable 3)
+├── DATASET_CONTRACT.md     # Dataset format shared by the dataset and NN tracks
 ├── README.md               # Project documentation & team guide
 └── .gitignore
 ```
@@ -101,6 +106,7 @@ python run_gui.py
 - **Left:** the grid. Click a cell to change its state, or drag to paint.
 - **Right:** pick the game, then Play / Step / Random / Clear and adjust the speed. **Run tests** runs the test suite and shows the results.
 - **Save / Load:** stores the current grid, rules and generation number in a JSON file (via `StorageManager`) and loads it back. Files made by `demo_deliverable2.py` can be loaded too.
+- **Dataset:** *Open dataset…* opens a `dataset.npz` made by `generate_dataset.py` (e.g. `data/game_of_life/dataset.npz`). The episode's first generation goes on the grid; ◀ / ▶ / *Random* (or typing a number) change the episode. Play / Step then run it with the engine, and below the buttons you see the episode's split and labels and whether each generation is the same as the one stored in the dataset. Needs NumPy (`requirements-ml.txt`).
 - **Rules in natural language:** a text box for the L13 NLP update. It calls `parse_rules` in `cellab/nlp.py`, which is a placeholder for now.
 
 ---
@@ -117,6 +123,37 @@ Run the live Deliverable 2 demonstration:
 
 ```bash
 python3 demo_deliverable2.py
+```
+
+---
+
+## Dataset (Deliverable 3)
+
+The dataset for the NN experiment follows [`DATASET_CONTRACT.md`](DATASET_CONTRACT.md). Generate it with:
+
+```bash
+pip install -r requirements-ml.txt
+python generate_dataset.py --ood
+```
+
+This writes, for Game of Life, Brian's Brain and Seeds (about 30 seconds in total):
+
+- `data/<automaton>/`: 1000 episodes of 16x16 grids, 25 steps each (26 frames), split 70/15/15 by episode.
+- `data/<automaton>_ood/`: 50 episodes of 40x40, 10 steps, all in the test split, to check that a CNN trained on 16x16 works on larger grids.
+
+Each folder has `dataset.npz` (`grids`, `state_counts`, `stable_step`, `has_cycle`, `cycle_start`, `cycle_length`, `split`, plus the extra `init_density`) and `metadata.json`. Every folder is checked against the contract before the script ends. Initial densities are spread over `0.05, 0.1, 0.2, 0.3, 0.5, 0.7`; for Brian's Brain the starting cells are both FIRING and DYING. The seed is fixed (`--seed 42`), so the same command always gives the same data; `data/` is not stored in git. Run `python generate_dataset.py --help` for the other options (`--episodes`, `--steps`, `--size`, `--automata`, `--boundary`).
+
+Labels only look at generations `0..T`: `-1` means "not within T steps", not "never". A stable episode (`stable_step != -1`) is also a cycle of length 1.
+
+Loading it for training:
+
+```python
+from cellab.dataset import load_dataset
+
+d = load_dataset("data/game_of_life")
+grids, split = d["arrays"]["grids"], d["arrays"]["split"]   # (E, T+1, H, W) uint8, (E,)
+train = grids[split == 0]
+X, Y = train[:, :-1], train[:, 1:]                           # pairs G_t -> G_{t+1}
 ```
 
 ---

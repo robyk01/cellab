@@ -54,6 +54,16 @@ QComboBox {{
     padding: 6px 10px;
 }}
 QComboBox:hover {{ border-color: #4a4d5e; }}
+QSpinBox {{
+    background: #2b2d38;
+    border: 1px solid #3a3c4a;
+    border-radius: 8px;
+    padding: 0 6px;
+    min-height: 30px;
+}}
+QSpinBox::up-button, QSpinBox::down-button {{ width: 0px; height: 0px; border: none; }}
+QSpinBox:focus {{ border-color: {ACCENT}; }}
+QPushButton:disabled, QSpinBox:disabled {{ color: #5a5c68; background: #23242d; border-color: #2e303b; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
 QComboBox::down-arrow {{ image: url("{ARROW_ICON}"); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{

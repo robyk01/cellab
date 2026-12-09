@@ -1,0 +1,2 @@
+# Deliverable 3 (dataset + NN experiment). Not needed for the core library or the GUI.
+numpy>=1.24

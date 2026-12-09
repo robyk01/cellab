@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "automaton": "brians_brain",
+  "preset_name": "Brian's Brain",
+  "num_states": 3,
+  "state_names": [
+    "Off",
+    "Firing",
+    "Dying"
+  ],
+  "height": 40,
+  "width": 40,
+  "boundary_mode": "toroidal",
+  "neighborhood": "moore",
+  "num_episodes": 50,
+  "num_steps": 10,
+  "seed": 1043,
+  "init_densities": [
+    0.05,
+    0.1,
+    0.2,
+    0.3,
+    0.5,
+    0.7
+  ],
+  "split_counts": {
+    "train": 0,
+    "val": 0,
+    "test": 50
+  }
+}
