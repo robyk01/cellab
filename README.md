@@ -1,6 +1,5 @@
 # CelLab - Cellular Automata Simulation & Analysis System
 
-![tung](Full_image_of_Tung_Tung_Tung_Sahur.png)
 An extensible cellular automata simulation framework built for the Artificial Intelligence laboratory project (**Project CelLab**).
 
 Based on the architectural sketch from **L3 Deliverable 1**, this repository implements **L6 Deliverable 2** (automata modeling, state transitions, experiment parameters, state storage & recovery, and simulation analytics) while preparing the foundation for future deliverables (L11 ML experiment and L13 NLP parser).
