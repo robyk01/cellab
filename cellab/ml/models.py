@@ -124,15 +124,17 @@ class FateCNN(nn.Module):
         feat_dim = c2 * 2
         self.cycle_head = nn.Linear(feat_dim, 2)
         self.stable_head = nn.Linear(feat_dim, 2)
-        self.count_head = nn.Sequential(nn.Linear(feat_dim, num_states), nn.Softmax(dim=-1))
+        self.count_head = nn.Linear(feat_dim, num_states)
 
     def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
         h = self.conv(x)
         feat = torch.cat([self.avg_pool(h).flatten(1), self.max_pool(h).flatten(1)], dim=1)
+        count_logits = self.count_head(feat)
         return {
             "has_cycle": self.cycle_head(feat),
             "is_stable": self.stable_head(feat),
-            "final_frac": self.count_head(feat),
+            "count_logits": count_logits,
+            "final_frac": torch.softmax(count_logits, dim=-1),
         }
 
 
@@ -161,14 +163,16 @@ class FateMLP(nn.Module):
         feat_dim = hidden_dim // 2
         self.cycle_head = nn.Linear(feat_dim, 2)
         self.stable_head = nn.Linear(feat_dim, 2)
-        self.count_head = nn.Sequential(nn.Linear(feat_dim, num_states), nn.Softmax(dim=-1))
+        self.count_head = nn.Linear(feat_dim, num_states)
 
     def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
         feat = self.encoder(x)
+        count_logits = self.count_head(feat)
         return {
             "has_cycle": self.cycle_head(feat),
             "is_stable": self.stable_head(feat),
-            "final_frac": self.count_head(feat),
+            "count_logits": count_logits,
+            "final_frac": torch.softmax(count_logits, dim=-1),
         }
 
 

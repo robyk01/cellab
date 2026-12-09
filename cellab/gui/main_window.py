@@ -8,7 +8,7 @@ from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
 )
@@ -16,7 +16,7 @@ from PySide6.QtGui import QGuiApplication
 
 from cellab.core.analysis import SimulationAnalyzer
 from cellab.core.automaton import CellularAutomaton
-from cellab.core.grid import BoundaryMode, Grid
+from cellab.core.grid import BoundaryMode
 from cellab.core.presets import create_automaton, list_presets, load_preset
 from cellab.core.storage import StorageManager
 from cellab import nlp
@@ -272,12 +272,8 @@ class MainWindow(QMainWindow):
         self._set_episode_controls_enabled(False)
         side.addSpacing(8)
 
-        # Neural Network (Deliverable 3)
-        side.addWidget(section_label("Neural Network (CNN)"))
-        self.nn_step_checkbox = QCheckBox("Simulate steps with CellularCNN")
-        self.nn_step_checkbox.toggled.connect(self.refresh)
-        side.addWidget(self.nn_step_checkbox)
-
+        # Neural Network (Deliverable 3 — direct question prediction without simulation)
+        side.addWidget(section_label("Neural Predictor (FateCNN)"))
         nn_btn_row = QHBoxLayout()
         nn_btn_row.setSpacing(8)
         self.predict_fate_button = QPushButton("Predict Q2/Q4/Q5", objectName="primary")
@@ -364,19 +360,7 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def step(self) -> None:
-        if self.nn_step_checkbox.isChecked() and self.predictor is not None:
-            self.ca.history.append(self.ca.grid.clone())
-            next_cells = self.predictor.step_grid(
-                self.game.key, self.ca.grid.cells, self.ca.num_states
-            )
-            self.ca.grid = Grid(
-                height=self.ca.height,
-                width=self.ca.width,
-                initial_matrix=next_cells,
-                boundary_mode=self.ca.boundary_mode,
-            )
-        else:
-            self.ca.step()
+        self.ca.step()
         del self.ca.history[:-MAX_HISTORY]
         self.generation += 1
         self.check_for_cycle()
@@ -443,8 +427,7 @@ class MainWindow(QMainWindow):
             f"{name}: {self.ca.grid.count_cells_of_type(state)}"
             for state, name in enumerate(self.game.state_names)
         )
-        engine_tag = " [CNN]" if self.nn_step_checkbox.isChecked() else ""
-        self.status_label.setText(f"Generation {self.generation}{engine_tag}   ·   {counts}")
+        self.status_label.setText(f"Generation {self.generation}   ·   {counts}")
         if self.episode is not None:
             self._update_episode_message()
 
@@ -629,18 +612,13 @@ class MainWindow(QMainWindow):
     # ---- neural network (Deliverable 3) ---------------------------------
 
     def _update_nn_controls(self) -> None:
-        has_step = self.predictor is not None and self.predictor.has_step_model(self.game.key)
         has_fate = self.predictor is not None and self.predictor.has_fate_model(self.game.key)
-
-        if not has_step and self.nn_step_checkbox.isChecked():
-            self.nn_step_checkbox.setChecked(False)
-        self.nn_step_checkbox.setEnabled(has_step)
         self.predict_fate_button.setEnabled(has_fate)
 
         if self.predictor is None:
             self.nn_output.setPlainText("PyTorch not installed; NN features disabled.")
-        elif not has_step and not has_fate:
-            self.nn_output.setPlainText(f"No trained CNN checkpoints found for '{self.game.key}'.")
+        elif not has_fate:
+            self.nn_output.setPlainText(f"No trained FateCNN checkpoint found for '{self.game.key}'.")
 
     def predict_fate_nn(self) -> None:
         """Predicts Q2, Q4, Q5 in 1 forward pass from the current grid (0 simulation steps)."""

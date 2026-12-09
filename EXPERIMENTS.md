@@ -57,33 +57,34 @@ Trained strictly on `16×16` grids, then evaluated zero-shot on unseen `40×40` 
 
 Instead of stepping forward $T$ times, `FateCNN` (`56.8k–57.2k` params) vs. `FateMLP` (`165k–231k` params) predict global answers in **one single forward pass** from $G_0$ alone:
 - **Q2**: Does the world stabilize within 25 steps? (`is_stable`)
-- **Q4**: How many active cells exist at step 25? (`final_frac`, MAE in cells out of `256`)
+- **Q4**: How many cells of each state exist at step 25? (`final_frac`, MAE in cells out of `256`)
 - **Q5**: Does the simulation enter a cycle? (`has_cycle`)
 
-Benchmark on `data_dev/<automaton>_500` (`500 episodes × 26 frames` of `16×16`, `350` train / `75` val / `75` test, `40 epochs`, class-weighted cross-entropy + L1 count loss):
+Benchmark on the official `data/<automaton>/` datasets (`1,000 episodes × 26 frames` of `16×16`, `700` train / `150` val / `150` test, `50 epochs`, class-weighted cross-entropy + distributional cross-entropy for counts):
 
-| Automaton | Model | Params | Q5 Cycle Acc / F1 | Q2 Stable Acc / F1 | Q4 Count MAE |
-| :--- | :--- | ---: | :---: | :---: | ---: |
-| **Game of Life** | **`FateCNN`** | **56,806** | **92.0% / 81.2%** | **90.7% / 74.1%** | **±12.1 / 256 cells** |
-| **Game of Life** | `FateMLP` | 164,998 | 88.0% / 75.7% | 89.3% / 71.4% | ±16.2 / 256 cells |
-| **Brian's Brain** | **`FateCNN`** | **57,223** | **73.3% / 54.5%** | **69.3% / 43.9%** | **±10.6 / 256 cells** |
-| **Brian's Brain** | `FateMLP` | 230,663 | 56.0% / 44.1% | 62.7% / 39.1% | ±10.6 / 256 cells |
+| Automaton | Model | Params | Q5 Cycle Acc / F1 | Q2 Stable Acc / F1 | Q4 Count MAE | Size-Invariant (`40×40` GUI) |
+| :--- | :--- | ---: | :---: | :---: | ---: | :---: |
+| **Game of Life** | **`FateCNN`** | **56,806** | **90.7% / 88.9%** | **89.3% / 85.7%** | **±12.0 / 256** | **Yes** |
+| **Game of Life** | `FateMLP` | 164,998 | 90.0% / 88.5% | 90.0% / 87.6% | ±11.6 / 256 | No |
+| **Brian's Brain** | **`FateCNN`** | **57,223** | **79.3% / 67.4%** | **80.0% / 65.1%** | **±8.6 / 256** | **Yes** |
+| **Brian's Brain** | `FateMLP` | 230,663 | 75.3% / 69.4% | 70.0% / 57.9% | ±9.1 / 256 | No |
+| **Seeds** | **`FateCNN`** | **56,806** | **94.0% / 84.2%** | **94.7% / 85.7%** | **±11.0 / 256** | **Yes** |
+| **Seeds** | `FateMLP` | 164,998 | 94.0% / 84.7% | 94.7% / 86.2% | ±9.1 / 256 | No |
 
 ### Key Findings (Why Direct Prediction Is Harder & Valuable)
-1. **Avoiding simulation works well on Game of Life**: `FateCNN` predicts cycle/stability fate from $G_0$ alone with **90.7%–92.0% accuracy** and estimates final live population within **±12.1 cells** (out of 256), with zero simulation steps.
-2. **Computational Irreducibility on Brian's Brain**: Because Brian's Brain generates fast traveling gliders and long chaotic transients, exact global prediction from $G_0$ alone is fundamentally harder (`73.3%` Q5 acc), whereas `FateMLP` severely overfits (`val_loss` climbs from `2.40` to `8.49`).
-3. **Full Dataset Rerun *(Pending `data/`*)**: Once the colleague's larger dataset (`1,000+` episodes) lands in `data/`, re-run `python -m cellab.ml.train_fate --data data/<automaton> --model both` and `python -m cellab.ml.train --data data/<automaton> --step-delta 5`.
+1. **Predicting without simulating works on `data/`**: On the full `1,000`-episode datasets, `FateCNN` reaches **88.9% F1** on Game of Life cycle prediction and **84.2%–85.7% F1** on Seeds, with **±8.6–12.0 cells** MAE on Q4 population counts in **0 simulation steps**.
+2. **Computational Irreducibility on Brian's Brain**: Because Brian's Brain generates fast traveling gliders and long chaotic transients, exact long-term prediction from $G_0$ alone is fundamentally harder (`79.3%–80.0%` acc), while `FateCNN` generalizes far better than `FateMLP` on stability (`80.0%` vs `70.0%`).
+3. **Why `FateCNN` was chosen for the GUI**: Unlike `CellularCNN` (which mirrors the symbolic simulator step-by-step), `FateCNN` answers **Q2, Q4, and Q5 directly without running iterations**, and its global pooling makes it work zero-shot on the GUI's `40×40` grid (where `FateMLP` cannot run).
 
 ---
 
 ## Model Selection & GUI Integration Decision
 
-- **Selected Models**:
-  1. **`CellularCNN`** (`G_t -> G_{t+1}` / multi-step rollout) — **100.00% exact-grid accuracy** on all 3 automata, zero-shot `40×40` compatible.
-  2. **`FateCNN`** (`G_0 -> Q2, Q4, Q5`) — **90.7%–92.0%** direct prediction on Game of Life without running the simulator.
-- **Planned GUI Integration**:
-  - Load local `.pt` checkpoints (zero external/agent API calls).
-  - Add a **"Neural Predictor (CNN)"** option in the GUI so users can compare **NN Prediction** (instant from `G_0`) vs. **Exact Simulator (`SimulationAnalyzer`)**, or step the world with `CellularCNN`.
+- **Selected Model for GUI**: **`FateCNN`** (`cellab/ml/predictor.py`, `cellab/gui/main_window.py`)
+- **GUI Workflow**:
+  - **`Predict Q2/Q4/Q5`**: Instant 1-pass inference from the current grid (`0` simulation steps).
+  - **`Verify Exact (25)`**: Runs `SimulationAnalyzer` on a 25-step clone to compare the neural prediction side-by-side against exact ground truth.
+  - Zero external/agent API calls; uses only local `.pt` checkpoints.
 
 ---
 

@@ -17,6 +17,7 @@ from typing import Dict, Tuple
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from sklearn.metrics import f1_score
 from torch.utils.data import DataLoader
 
@@ -59,10 +60,11 @@ def evaluate_fate(
         y_cnt = targets["final_frac"].to(device)
 
         out = model(x)
+        count_loss = -(y_cnt * F.log_softmax(out["count_logits"], dim=-1)).sum(dim=-1).mean()
         loss = (
             cycle_crit(out["has_cycle"], y_cyc)
             + stable_crit(out["is_stable"], y_stb)
-            + 20.0 * count_crit(out["final_frac"], y_cnt)
+            + 5.0 * count_loss
         )
 
         bs = x.shape[0]
@@ -164,10 +166,11 @@ def train_fate_model(
 
             optimizer.zero_grad()
             out = model(x)
+            count_loss = -(y_cnt * F.log_softmax(out["count_logits"], dim=-1)).sum(dim=-1).mean()
             loss = (
                 cycle_crit(out["has_cycle"], y_cyc)
                 + stable_crit(out["is_stable"], y_stb)
-                + 20.0 * count_crit(out["final_frac"], y_cnt)
+                + 5.0 * count_loss
             )
             loss.backward()
             optimizer.step()
