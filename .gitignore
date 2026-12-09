@@ -19,5 +19,12 @@ Thumbs.db
 venv/
 ENV/
 
+# Generated ML datasets and checkpoints
+data_dev/
+checkpoints/
+*.npz
+*.pt
+
 # Generated datasets: kept in git so everyone trains on the same files
+!data/**/dataset.npz
 !data/**/metadata.json
