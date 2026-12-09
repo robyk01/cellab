@@ -49,8 +49,17 @@ cellab/
 │   │   ├── main_window.py  # Window layout and controls
 │   │   ├── grid_view.py    # Widget that draws the grid
 │   │   └── style.py        # Dark theme
+│   ├── ml/                 # Deliverable 3: PyTorch dataset, FateCNN/FateMLP, trainer
+│   │   ├── __init__.py
+│   │   ├── contract.py     # Dataset contract validator & dev helper
+│   │   ├── dataset.py      # PyTorch EpisodeFateDataset
+│   │   ├── models.py       # FateCNN vs. FateMLP architectures
+│   │   ├── predictor.py    # Inference wrapper used by the GUI
+│   │   └── train_fate.py   # Training & evaluation script (Q2, Q4, Q5)
 │   ├── dataset.py          # Deliverable 3: dataset generator (NumPy)
 │   └── nlp.py              # Natural language -> rules (placeholder for L13)
+├── checkpoints/            # Pretrained FateCNN weights (*_fate_cnn.pt) for the GUI
+├── data/                   # Official generated datasets (1,000 episodes + *_ood)
 ├── tests/
 │   ├── __init__.py
 │   ├── test_automata.py    # Comprehensive unit tests for Deliverable 2
@@ -59,8 +68,9 @@ cellab/
 ├── generate_dataset.py     # Builds data/ for Deliverable 3 (see DATASET_CONTRACT.md)
 ├── run_gui.py              # Starts the desktop interface
 ├── requirements.txt        # PySide6 (only needed for the interface)
-├── requirements-ml.txt     # NumPy (only needed for Deliverable 3)
+├── requirements-ml.txt     # NumPy, PyTorch, scikit-learn (Deliverable 3)
 ├── DATASET_CONTRACT.md     # Dataset format shared by the dataset and NN tracks
+├── EXPERIMENTS.md          # Deliverable 3 neural network experiments & results
 ├── README.md               # Project documentation & team guide
 └── .gitignore
 ```
@@ -107,6 +117,8 @@ python run_gui.py
 - **Right:** pick the game, then Play / Step / Random / Clear and adjust the speed. **Run tests** runs the test suite and shows the results.
 - **Save / Load:** stores the current grid, rules and generation number in a JSON file (via `StorageManager`) and loads it back. Files made by `demo_deliverable2.py` can be loaded too.
 - **Dataset:** *Open dataset…* opens a `dataset.npz` made by `generate_dataset.py` (e.g. `data/game_of_life/dataset.npz`). The episode's first generation goes on the grid; ◀ / ▶ / *Random* (or typing a number) change the episode. Play / Step then run it with the engine, and below the buttons you see the episode's split and labels and whether each generation is the same as the one stored in the dataset. Needs NumPy (`requirements-ml.txt`).
+- **Questions (Exact, any N):** select any of the 5 project questions (`Q1`–`Q5`), set `N` (`1..500`, default `100`), and click **Ask**. `Q1` advances the canvas by `N` steps; `Q2`–`Q5` run `SimulationAnalyzer` without mutating the current grid (`Q3` accepts a small sub-matrix pattern with `.` wildcards).
+- **Neural Predictor (FateCNN):** click **Predict Q2/Q4/Q5** to predict cycle, stability, and step-25 cell counts directly from the current grid in **0 simulation steps** using the pretrained `FateCNN` checkpoint, and **Verify Exact (25)** to compare against exact ground truth.
 - **Rules in natural language:** a text box for the L13 NLP update. It calls `parse_rules` in `cellab/nlp.py`, which is a placeholder for now.
 
 ---
@@ -155,6 +167,29 @@ grids, split = d["arrays"]["grids"], d["arrays"]["split"]   # (E, T+1, H, W) uin
 train = grids[split == 0]
 X, Y = train[:, :-1], train[:, 1:]                           # pairs G_t -> G_{t+1}
 ```
+
+---
+
+## Neural Network Experiment (Deliverable 3)
+
+Instead of running step-by-step iterations, **`FateCNN`** (`cellab/ml/models.py`) predicts global answers (**Q2** stability, **Q4** cell population, **Q5** cycle detection over 25 steps) directly from $G_0$ in a single forward pass, and is benchmarked against a flattened **`FateMLP`** baseline.
+
+Train and evaluate on any dataset in `data/`:
+
+```bash
+pip install -r requirements-ml.txt
+python -m cellab.ml.train_fate --data data/game_of_life --model both --epochs 50
+python -m cellab.ml.train_fate --data data/brians_brain --model both --epochs 50
+python -m cellab.ml.train_fate --data data/seeds --model both --epochs 50
+```
+
+| Automaton | Model | Q5 Cycle (Acc / F1) | Q2 Stable (Acc / F1) | Q4 Count MAE | Works on `40×40` GUI |
+| :--- | :--- | :---: | :---: | ---: | :---: |
+| **Game of Life** | `FateCNN` | **90.7% / 88.9%** | **89.3% / 85.7%** | **±12.0 / 256** | **Yes** |
+| **Brian's Brain** | `FateCNN` | **79.3% / 67.4%** | **80.0% / 65.1%** | **±8.6 / 256** | **Yes** |
+| **Seeds** | `FateCNN` | **94.0% / 84.2%** | **94.7% / 85.7%** | **±11.0 / 256** | **Yes** |
+
+Full experimental details and `FateCNN` vs. `FateMLP` comparisons are documented in [`EXPERIMENTS.md`](EXPERIMENTS.md). Pretrained `FateCNN` weights (`checkpoints/*_fate_cnn.pt`) are included so the GUI works out of the box.
 
 ---
 

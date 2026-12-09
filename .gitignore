@@ -21,10 +21,11 @@ ENV/
 
 # Generated ML datasets and checkpoints
 data_dev/
-checkpoints/
+checkpoints/*
 *.npz
 *.pt
 
-# Generated datasets: kept in git so everyone trains on the same files
+# Generated datasets and FateCNN GUI checkpoints: kept in git so everyone shares them
 !data/**/dataset.npz
 !data/**/metadata.json
+!checkpoints/*_fate_cnn.pt

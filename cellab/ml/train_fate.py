@@ -6,7 +6,7 @@ predicted directly from initial grid G_0 without running simulation steps:
   - Q5: has_cycle  (binary classification)
 
 Example:
-    python -m cellab.ml.train_fate --data data_dev/game_of_life_500 --model both --epochs 40
+    python -m cellab.ml.train_fate --data data/game_of_life --model both --epochs 50
 """
 from __future__ import annotations
 
@@ -23,7 +23,14 @@ from torch.utils.data import DataLoader
 
 from .dataset import EpisodeFateDataset
 from .models import FateCNN, FateMLP, count_parameters
-from .train import get_device
+
+
+def get_device() -> torch.device:
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
 
 
 def _compute_class_weights(labels: torch.Tensor) -> torch.Tensor:
@@ -217,9 +224,9 @@ def train_fate_model(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train FateCNN and/or FateMLP for Q2, Q4, Q5.")
-    parser.add_argument("--data", type=Path, default=Path("data_dev/game_of_life_500"))
+    parser.add_argument("--data", type=Path, default=Path("data/game_of_life"))
     parser.add_argument("--model", choices=["cnn", "mlp", "both"], default="both")
-    parser.add_argument("--epochs", type=int, default=40)
+    parser.add_argument("--epochs", type=int, default=50)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--lr", type=float, default=2e-3)
     args = parser.parse_args()
