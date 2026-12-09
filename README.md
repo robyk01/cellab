@@ -141,7 +141,7 @@ This writes, for Game of Life, Brian's Brain and Seeds (about 30 seconds in tota
 - `data/<automaton>/`: 1000 episodes of 16x16 grids, 25 steps each (26 frames), split 70/15/15 by episode.
 - `data/<automaton>_ood/`: 50 episodes of 40x40, 10 steps, all in the test split, to check that a CNN trained on 16x16 works on larger grids.
 
-Each folder has `dataset.npz` (`grids`, `state_counts`, `stable_step`, `has_cycle`, `cycle_start`, `cycle_length`, `split`, plus the extra `init_density`) and `metadata.json`. Every folder is checked against the contract before the script ends. Initial densities are spread over `0.05, 0.1, 0.2, 0.3, 0.5, 0.7`; for Brian's Brain the starting cells are both FIRING and DYING. The seed is fixed (`--seed 42`), so the same command always gives the same data; `data/` is not stored in git. Run `python generate_dataset.py --help` for the other options (`--episodes`, `--steps`, `--size`, `--automata`, `--boundary`).
+Each folder has `dataset.npz` (`grids`, `state_counts`, `stable_step`, `has_cycle`, `cycle_start`, `cycle_length`, `split`, plus the extra `init_density`) and `metadata.json`. Every folder is checked against the contract before the script ends. Initial densities are spread over `0.05, 0.1, 0.2, 0.3, 0.5, 0.7`; for Brian's Brain the starting cells are both FIRING and DYING. The seed is fixed (`--seed 42`), so the same command gives the same data. The generated `data/` folder is kept in git, so everyone trains on exactly the same files. Run `python generate_dataset.py --help` for the other options (`--episodes`, `--steps`, `--size`, `--automata`, `--boundary`).
 
 Labels only look at generations `0..T`: `-1` means "not within T steps", not "never". A stable episode (`stable_step != -1`) is also a cycle of length 1.
 
