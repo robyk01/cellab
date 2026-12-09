@@ -2,6 +2,7 @@
 from .contract import validate_dataset, generate_dev_dataset
 from .dataset import NextStepDataset, EpisodeFateDataset
 from .models import CellularCNN, CellularMLP, FateCNN, FateMLP, count_parameters
+from .predictor import NeuralPredictor, FatePrediction
 
 __all__ = [
     "validate_dataset",
@@ -12,5 +13,7 @@ __all__ = [
     "CellularMLP",
     "FateCNN",
     "FateMLP",
+    "NeuralPredictor",
+    "FatePrediction",
     "count_parameters",
 ]

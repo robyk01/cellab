@@ -8,17 +8,24 @@ from typing import Callable, Dict, List, Optional
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMainWindow,
-    QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
+    QMainWindow, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox,
+    QVBoxLayout, QWidget,
 )
 from PySide6.QtGui import QGuiApplication
 
+from cellab.core.analysis import SimulationAnalyzer
 from cellab.core.automaton import CellularAutomaton
-from cellab.core.grid import BoundaryMode
+from cellab.core.grid import BoundaryMode, Grid
 from cellab.core.presets import create_automaton, list_presets, load_preset
 from cellab.core.storage import StorageManager
 from cellab import nlp
 from .grid_view import GridView
+
+try:
+    from cellab.ml.predictor import NeuralPredictor
+except ImportError:  # PyTorch optional when running symbolic-only mode
+    NeuralPredictor = None  # type: ignore[assignment]
 
 GRID_SIZE = 40
 MAX_HISTORY = 200  # keep memory bounded while the simulation runs for a long time
@@ -30,6 +37,7 @@ SPLIT_NAMES = ("train", "val", "test")
 
 @dataclass
 class GameInfo:
+    key: str
     factory: Callable[..., CellularAutomaton]
     state_names: List[str]
     colors: Dict[int, str]
@@ -58,7 +66,9 @@ def load_games() -> Dict[str, GameInfo]:
     games: Dict[str, GameInfo] = {}
     for preset in list_presets():
         colors, density = DISPLAY.get(preset.key, (default_colors(preset.num_states), DEFAULT_DENSITY))
-        games[preset.name] = GameInfo(partial(create_automaton, preset), preset.state_names, colors, density)
+        games[preset.name] = GameInfo(
+            preset.key, partial(create_automaton, preset), preset.state_names, colors, density
+        )
     return games
 
 
@@ -115,6 +125,7 @@ class MainWindow(QMainWindow):
         self.dataset_folder: Optional[Path] = None
         self.dataset_preset = None
         self.episode: Optional[int] = None  # None = the grid is not a dataset episode
+        self.predictor = NeuralPredictor(PROJECT_ROOT / "checkpoints") if NeuralPredictor is not None else None
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.step)
@@ -261,6 +272,29 @@ class MainWindow(QMainWindow):
         self._set_episode_controls_enabled(False)
         side.addSpacing(8)
 
+        # Neural Network (Deliverable 3)
+        side.addWidget(section_label("Neural Network (CNN)"))
+        self.nn_step_checkbox = QCheckBox("Simulate steps with CellularCNN")
+        self.nn_step_checkbox.toggled.connect(self.refresh)
+        side.addWidget(self.nn_step_checkbox)
+
+        nn_btn_row = QHBoxLayout()
+        nn_btn_row.setSpacing(8)
+        self.predict_fate_button = QPushButton("Predict Q2/Q4/Q5", objectName="primary")
+        self.predict_fate_button.clicked.connect(self.predict_fate_nn)
+        verify_button = QPushButton("Verify Exact (25)")
+        verify_button.clicked.connect(self.verify_exact_25)
+        nn_btn_row.addWidget(self.predict_fate_button)
+        nn_btn_row.addWidget(verify_button)
+        side.addLayout(nn_btn_row)
+
+        self.nn_output = QPlainTextEdit(objectName="nnOutput")
+        self.nn_output.setReadOnly(True)
+        self.nn_output.setPlaceholderText("Predict Q2 (stability), Q4 (counts), Q5 (cycle) from current grid without simulating.")
+        self.nn_output.setFixedHeight(105)
+        side.addWidget(self.nn_output)
+        side.addSpacing(8)
+
         # Tests
         side.addWidget(section_label("Tests"))
         tests_button = QPushButton("Run tests")
@@ -301,7 +335,9 @@ class MainWindow(QMainWindow):
         self.game = GAMES[name]
         self.ca = self.game.factory(width=GRID_SIZE, height=GRID_SIZE)
         self._update_legend()
+        self._update_nn_controls()
         self.nl_message.clear()
+        self.nn_output.clear()
         self.randomize()
 
     def _update_legend(self) -> None:
@@ -328,7 +364,19 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def step(self) -> None:
-        self.ca.step()
+        if self.nn_step_checkbox.isChecked() and self.predictor is not None:
+            self.ca.history.append(self.ca.grid.clone())
+            next_cells = self.predictor.step_grid(
+                self.game.key, self.ca.grid.cells, self.ca.num_states
+            )
+            self.ca.grid = Grid(
+                height=self.ca.height,
+                width=self.ca.width,
+                initial_matrix=next_cells,
+                boundary_mode=self.ca.boundary_mode,
+            )
+        else:
+            self.ca.step()
         del self.ca.history[:-MAX_HISTORY]
         self.generation += 1
         self.check_for_cycle()
@@ -395,7 +443,8 @@ class MainWindow(QMainWindow):
             f"{name}: {self.ca.grid.count_cells_of_type(state)}"
             for state, name in enumerate(self.game.state_names)
         )
-        self.status_label.setText(f"Generation {self.generation}   ·   {counts}")
+        engine_tag = " [CNN]" if self.nn_step_checkbox.isChecked() else ""
+        self.status_label.setText(f"Generation {self.generation}{engine_tag}   ·   {counts}")
         if self.episode is not None:
             self._update_episode_message()
 
@@ -470,6 +519,7 @@ class MainWindow(QMainWindow):
         else:
             self.game = self._generic_game(preset.num_states)
         self._update_legend()
+        self._update_nn_controls()
         self.generation = 0
         self.reset_cycle_tracking()
         self.episode = index
@@ -559,6 +609,7 @@ class MainWindow(QMainWindow):
         else:
             self.game = self._generic_game(ca.num_states)
         self._update_legend()
+        self._update_nn_controls()
         self.reset_cycle_tracking()
         self.refresh()
         self._show_storage_message(
@@ -568,10 +619,76 @@ class MainWindow(QMainWindow):
     def _generic_game(self, num_states: int) -> GameInfo:
         """Display settings for a saved automaton that isn't one of the presets."""
         return GameInfo(
+            key="custom",
             factory=self.game.factory,
             state_names=[f"State {s}" for s in range(num_states)],
             colors=default_colors(num_states),
             random_density=DEFAULT_DENSITY,
+        )
+
+    # ---- neural network (Deliverable 3) ---------------------------------
+
+    def _update_nn_controls(self) -> None:
+        has_step = self.predictor is not None and self.predictor.has_step_model(self.game.key)
+        has_fate = self.predictor is not None and self.predictor.has_fate_model(self.game.key)
+
+        if not has_step and self.nn_step_checkbox.isChecked():
+            self.nn_step_checkbox.setChecked(False)
+        self.nn_step_checkbox.setEnabled(has_step)
+        self.predict_fate_button.setEnabled(has_fate)
+
+        if self.predictor is None:
+            self.nn_output.setPlainText("PyTorch not installed; NN features disabled.")
+        elif not has_step and not has_fate:
+            self.nn_output.setPlainText(f"No trained CNN checkpoints found for '{self.game.key}'.")
+
+    def predict_fate_nn(self) -> None:
+        """Predicts Q2, Q4, Q5 in 1 forward pass from the current grid (0 simulation steps)."""
+        if self.predictor is None:
+            return
+        pred = self.predictor.predict_fate(self.game.key, self.ca.grid.cells, self.ca.num_states)
+        counts_str = ", ".join(
+            f"{name}: ~{cnt}" for name, cnt in zip(self.game.state_names, pred.predicted_counts)
+        )
+        cycle_ans = "Yes" if pred.cycle_prob >= 0.5 else "No"
+        stable_ans = "Yes" if pred.stable_prob >= 0.5 else "No"
+        self.nn_output.setPlainText(
+            "\n".join([
+                f"[FateCNN — 0 sim steps, {self.ca.width}x{self.ca.height}]",
+                f"Q5 Cycle (<=25):  {cycle_ans} ({pred.cycle_prob * 100:.1f}%)",
+                f"Q2 Stable (<=25): {stable_ans} ({pred.stable_prob * 100:.1f}%)",
+                f"Q4 Counts (+25):  {counts_str}",
+            ])
+        )
+
+    def verify_exact_25(self) -> None:
+        """Runs exact SimulationAnalyzer on a fresh 25-step clone from the current grid."""
+        probe = CellularAutomaton(
+            width=self.ca.width,
+            height=self.ca.height,
+            num_states=self.ca.num_states,
+            rules=list(self.ca.rules),
+            initial_grid=self.ca.grid,
+            boundary_mode=self.ca.boundary_mode,
+            neighborhood=self.ca.neighborhood,
+            name=self.ca.name,
+        )
+        cycle = SimulationAnalyzer.detect_cycle(probe, max_steps=25)
+        stable = SimulationAnalyzer.reaches_stable_state(probe, max_steps=25)
+        end_grid = SimulationAnalyzer.state_after_n(probe, 25)
+        counts_str = ", ".join(
+            f"{name}: {end_grid.count_cells_of_type(s)}"
+            for s, name in enumerate(self.game.state_names)
+        )
+        cyc_txt = f"Yes (start={cycle[0]}, len={cycle[1]})" if cycle else "No (within 25)"
+        stb_txt = f"Yes (at +{stable})" if stable is not None else "No (within 25)"
+        self.nn_output.setPlainText(
+            "\n".join([
+                f"[Exact Simulator — 25 steps from gen {self.generation}]",
+                f"Q5 Cycle (<=25):  {cyc_txt}",
+                f"Q2 Stable (<=25): {stb_txt}",
+                f"Q4 Counts (+25):  {counts_str}",
+            ])
         )
 
     def _show_storage_message(self, text: str, error: bool = False) -> None:

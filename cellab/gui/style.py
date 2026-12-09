@@ -81,10 +81,27 @@ QPlainTextEdit {{
     selection-background-color: {ACCENT};
 }}
 QPlainTextEdit:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
-QPlainTextEdit#testOutput {{
+QPlainTextEdit#testOutput, QPlainTextEdit#nnOutput {{
     font-family: Consolas, "Courier New", monospace;
     font-size: 9pt;
 }}
+
+QCheckBox {{
+    spacing: 8px;
+    color: #d5d7e0;
+}}
+QCheckBox::indicator {{
+    width: 16px;
+    height: 16px;
+    border: 1px solid #3a3c4a;
+    border-radius: 4px;
+    background: #15161c;
+}}
+QCheckBox::indicator:checked {{
+    background: {ACCENT};
+    border-color: {ACCENT};
+}}
+QCheckBox:disabled {{ color: #666875; }}
 
 QScrollArea, QWidget#panelContent {{ background: transparent; border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 4px 2px; }}
