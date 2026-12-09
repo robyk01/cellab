@@ -18,3 +18,10 @@ Thumbs.db
 .venv/
 venv/
 ENV/
+
+# Generated ML datasets and checkpoints
+data_dev/
+checkpoints/
+*.npz
+*.pt
+
