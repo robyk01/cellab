@@ -272,6 +272,45 @@ class MainWindow(QMainWindow):
         self._set_episode_controls_enabled(False)
         side.addSpacing(8)
 
+        # Questions Q1–Q5 (exact SimulationAnalyzer for any N)
+        side.addWidget(section_label("Questions (Exact, any N)"))
+        self.qa_combo = QComboBox()
+        self.qa_combo.addItems([
+            "Q1: State after N steps",
+            "Q2: Reaches stable state? (<= N)",
+            "Q3: Pattern occurs? (<= N)",
+            "Q4: Cell counts after N steps",
+            "Q5: Enters a cycle? (<= N)",
+        ])
+        self.qa_combo.currentIndexChanged.connect(self._on_qa_changed)
+        side.addWidget(self.qa_combo)
+
+        qa_row = QHBoxLayout()
+        qa_row.setSpacing(8)
+        self.qa_n_spin = QSpinBox()
+        self.qa_n_spin.setRange(1, 500)
+        self.qa_n_spin.setValue(100)
+        self.qa_n_spin.setPrefix("N = ")
+        ask_button = QPushButton("Ask", objectName="primary")
+        ask_button.clicked.connect(self.run_question_query)
+        qa_row.addWidget(self.qa_n_spin, 1)
+        qa_row.addWidget(ask_button)
+        side.addLayout(qa_row)
+
+        self.qa_pattern_input = QPlainTextEdit()
+        self.qa_pattern_input.setPlainText("1 1 1")
+        self.qa_pattern_input.setPlaceholderText("Pattern rows (use . for wildcard), e.g.\n1 1 1")
+        self.qa_pattern_input.setFixedHeight(75)
+        self.qa_pattern_input.hide()
+        side.addWidget(self.qa_pattern_input)
+
+        self.qa_output = QPlainTextEdit(objectName="qaOutput")
+        self.qa_output.setReadOnly(True)
+        self.qa_output.setPlaceholderText("Ask any of Q1–Q5 for N = 1..500.")
+        self.qa_output.setFixedHeight(105)
+        side.addWidget(self.qa_output)
+        side.addSpacing(8)
+
         # Neural Network (Deliverable 3 — direct question prediction without simulation)
         side.addWidget(section_label("Neural Predictor (FateCNN)"))
         nn_btn_row = QHBoxLayout()
@@ -334,6 +373,7 @@ class MainWindow(QMainWindow):
         self._update_nn_controls()
         self.nl_message.clear()
         self.nn_output.clear()
+        self.qa_output.clear()
         self.randomize()
 
     def _update_legend(self) -> None:
@@ -608,6 +648,106 @@ class MainWindow(QMainWindow):
             colors=default_colors(num_states),
             random_density=DEFAULT_DENSITY,
         )
+
+    def _on_qa_changed(self, idx: int) -> None:
+        self.qa_pattern_input.setVisible(idx == 2)  # Show pattern editor only for Q3
+
+    @staticmethod
+    def _parse_pattern(text: str, num_states: int) -> List[List[Optional[int]]]:
+        rows: List[List[Optional[int]]] = []
+        for line in text.strip().splitlines():
+            tokens = line.strip().split()
+            if not tokens:
+                continue
+            row: List[Optional[int]] = []
+            for tok in tokens:
+                if tok in (".", "?", "*"):
+                    row.append(None)
+                else:
+                    val = int(tok)
+                    if not 0 <= val < num_states:
+                        raise ValueError(f"State {val} must be in 0..{num_states - 1}")
+                    row.append(val)
+            rows.append(row)
+        if not rows:
+            raise ValueError("Pattern cannot be empty.")
+        width = len(rows[0])
+        if any(len(r) != width for r in rows):
+            raise ValueError("All pattern rows must have the same length.")
+        return rows
+
+    def run_question_query(self) -> None:
+        """Answers any of the 5 CelLab questions for arbitrary N using SimulationAnalyzer."""
+        self.stop()
+        q_idx = self.qa_combo.currentIndex()
+        n = int(self.qa_n_spin.value())
+
+        # Fresh probe starting from the currently displayed grid
+        probe = CellularAutomaton(
+            width=self.ca.width,
+            height=self.ca.height,
+            num_states=self.ca.num_states,
+            rules=list(self.ca.rules),
+            initial_grid=self.ca.grid,
+            boundary_mode=self.ca.boundary_mode,
+            neighborhood=self.ca.neighborhood,
+            name=self.ca.name,
+        )
+
+        if q_idx == 0:  # Q1: State after N steps (advance live grid by N steps)
+            start_gen = self.generation
+            for _ in range(n):
+                self.ca.step()
+                del self.ca.history[:-MAX_HISTORY]
+                self.generation += 1
+                self.check_for_cycle()
+            self.refresh()
+            counts = ", ".join(
+                f"{name}: {self.ca.grid.count_cells_of_type(s)}"
+                for s, name in enumerate(self.game.state_names)
+            )
+            self.qa_output.setPlainText(
+                f"Q1: Advanced +{n} steps (gen {start_gen} -> {self.generation}).\n"
+                f"Grid updated on canvas.\nCounts: {counts}"
+            )
+        elif q_idx == 1:  # Q2: Reaches stable state?
+            stable = SimulationAnalyzer.reaches_stable_state(probe, max_steps=n)
+            if stable is not None:
+                self.qa_output.setPlainText(
+                    f"Q2: Reaches stable state at +{stable} steps (gen {self.generation + stable})."
+                )
+            else:
+                self.qa_output.setPlainText(f"Q2: Does NOT stabilize within {n} steps.")
+        elif q_idx == 2:  # Q3: Pattern occurs?
+            try:
+                pattern = self._parse_pattern(self.qa_pattern_input.toPlainText(), self.ca.num_states)
+            except ValueError as err:
+                self.qa_output.setPlainText(f"Q3 invalid pattern: {err}")
+                return
+            step_idx = SimulationAnalyzer.pattern_occurs(probe, pattern, max_steps=n)
+            if step_idx is not None:
+                self.qa_output.setPlainText(
+                    f"Q3: Pattern FOUND at +{step_idx} steps (gen {self.generation + step_idx})."
+                )
+            else:
+                self.qa_output.setPlainText(f"Q3: Pattern NOT found within {n} steps.")
+        elif q_idx == 3:  # Q4: Cell counts after N steps
+            end_grid = SimulationAnalyzer.state_after_n(probe, n)
+            counts = "\n".join(
+                f"  {name}: {end_grid.count_cells_of_type(s)}"
+                for s, name in enumerate(self.game.state_names)
+            )
+            self.qa_output.setPlainText(f"Q4: Cell counts after +{n} steps (gen {self.generation + n}):\n{counts}")
+        elif q_idx == 4:  # Q5: Enters a cycle?
+            cycle = SimulationAnalyzer.detect_cycle(probe, max_steps=n)
+            if cycle is not None:
+                start_rel, period = cycle
+                self.qa_output.setPlainText(
+                    f"Q5: Enters a cycle at +{start_rel} steps (gen {self.generation + start_rel}),\n"
+                    f"period length = {period}."
+                )
+            else:
+                self.qa_output.setPlainText(f"Q5: No cycle detected within {n} steps.")
 
     # ---- neural network (Deliverable 3) ---------------------------------
 

@@ -82,7 +82,7 @@ QPlainTextEdit {{
     selection-background-color: {ACCENT};
 }}
 QPlainTextEdit:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
-QPlainTextEdit#testOutput, QPlainTextEdit#nnOutput {{
+QPlainTextEdit#testOutput, QPlainTextEdit#nnOutput, QPlainTextEdit#qaOutput {{
     font-family: "SF Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
     font-size: 14px;
 }}
