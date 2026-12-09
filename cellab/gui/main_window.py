@@ -160,7 +160,7 @@ class MainWindow(QMainWindow):
 
         # Right: control panel. It scrolls when the window is too short to show everything.
         panel = QFrame(objectName="panel")
-        panel.setFixedWidth(350)
+        panel.setFixedWidth(410)
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(1, 1, 1, 1)
         scroll = QScrollArea()
@@ -291,7 +291,7 @@ class MainWindow(QMainWindow):
         self.nn_output = QPlainTextEdit(objectName="nnOutput")
         self.nn_output.setReadOnly(True)
         self.nn_output.setPlaceholderText("Predict Q2 (stability), Q4 (counts), Q5 (cycle) from current grid without simulating.")
-        self.nn_output.setFixedHeight(105)
+        self.nn_output.setFixedHeight(135)
         side.addWidget(self.nn_output)
         side.addSpacing(8)
 
@@ -306,7 +306,7 @@ class MainWindow(QMainWindow):
         self.test_output.setReadOnly(True)
         self.test_output.setPlaceholderText("Test results appear here")
         self.test_output.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        self.test_output.setFixedHeight(120)
+        self.test_output.setFixedHeight(140)
         side.addWidget(self.test_output)
         side.addSpacing(10)
 

@@ -8,7 +8,7 @@ STYLE_SHEET = f"""
 QWidget {{
     color: #e6e6eb;
     font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
-    font-size: 10pt;
+    font-size: 12pt;
 }}
 QWidget#central {{ background: #16171d; }}
 QFrame#panel, QFrame#gridCard {{
@@ -17,13 +17,14 @@ QFrame#panel, QFrame#gridCard {{
     border-radius: 12px;
 }}
 QLabel {{ background: transparent; }}
-QLabel#title {{ font-size: 17pt; font-weight: 600; }}
-QLabel#subtitle {{ color: #8b8d98; }}
-QLabel#section {{ color: #8b8d98; font-size: 8pt; font-weight: 600; }}
-QLabel#status {{ color: #a9abb6; }}
-QLabel#message {{ color: #a9abb6; }}
+QLabel#title {{ font-size: 20pt; font-weight: 600; }}
+QLabel#subtitle {{ color: #8b8d98; font-size: 11pt; }}
+QLabel#section {{ color: #8b8d98; font-size: 10pt; font-weight: 600; }}
+QLabel#status {{ color: #a9abb6; font-size: 12pt; }}
+QLabel#message {{ color: #a9abb6; font-size: 11pt; }}
 QLabel#cycle {{
     color: #f4a259;
+    font-size: 12pt;
     background: rgba(244, 162, 89, 0.12);
     border: 1px solid rgba(244, 162, 89, 0.35);
     border-radius: 8px;
@@ -83,7 +84,7 @@ QPlainTextEdit {{
 QPlainTextEdit:focus, QComboBox:focus {{ border-color: {ACCENT}; }}
 QPlainTextEdit#testOutput, QPlainTextEdit#nnOutput {{
     font-family: Consolas, "Courier New", monospace;
-    font-size: 9pt;
+    font-size: 11pt;
 }}
 
 QCheckBox {{
