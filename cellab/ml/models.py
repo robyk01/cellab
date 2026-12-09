@@ -99,7 +99,7 @@ class FateCNN(nn.Module):
     Multi-task CNN predicting global episode properties from initial grid G_0:
       - has_cycle  (Q5, 2-class logits)
       - is_stable  (Q2, 2-class logits)
-      - final_frac (Q4, predicted state fractions in [0, 1])
+      - final_frac (Q4, predicted state fractions summing to 1.0)
     """
 
     def __init__(
@@ -110,18 +110,58 @@ class FateCNN(nn.Module):
     ) -> None:
         super().__init__()
         pad_mode = _padding_mode(boundary_mode)
-        self.encoder = nn.Sequential(
+        c2 = hidden_channels * 2
+        self.conv = nn.Sequential(
             nn.Conv2d(num_states, hidden_channels, kernel_size=3, padding=1, padding_mode=pad_mode),
             nn.ReLU(inplace=True),
-            nn.Conv2d(hidden_channels, hidden_channels * 2, kernel_size=3, padding=1, padding_mode=pad_mode),
+            nn.Conv2d(hidden_channels, c2, kernel_size=3, padding=1, padding_mode=pad_mode),
             nn.ReLU(inplace=True),
-            nn.AdaptiveAvgPool2d(1),
-            nn.Flatten(),
+            nn.Conv2d(c2, c2, kernel_size=3, padding=1, padding_mode=pad_mode),
+            nn.ReLU(inplace=True),
         )
-        feat_dim = hidden_channels * 2
+        self.avg_pool = nn.AdaptiveAvgPool2d(1)
+        self.max_pool = nn.AdaptiveMaxPool2d(1)
+        feat_dim = c2 * 2
         self.cycle_head = nn.Linear(feat_dim, 2)
         self.stable_head = nn.Linear(feat_dim, 2)
-        self.count_head = nn.Sequential(nn.Linear(feat_dim, num_states), nn.Sigmoid())
+        self.count_head = nn.Sequential(nn.Linear(feat_dim, num_states), nn.Softmax(dim=-1))
+
+    def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
+        h = self.conv(x)
+        feat = torch.cat([self.avg_pool(h).flatten(1), self.max_pool(h).flatten(1)], dim=1)
+        return {
+            "has_cycle": self.cycle_head(feat),
+            "is_stable": self.stable_head(feat),
+            "final_frac": self.count_head(feat),
+        }
+
+
+class FateMLP(nn.Module):
+    """
+    Flattened MLP baseline for global episode prediction (Q2, Q4, Q5) from G_0.
+    """
+
+    def __init__(
+        self,
+        num_states: int,
+        height: int,
+        width: int,
+        hidden_dim: int = 256,
+    ) -> None:
+        super().__init__()
+        flat_dim = num_states * height * width
+        self.encoder = nn.Sequential(
+            nn.Flatten(),
+            nn.Linear(flat_dim, hidden_dim),
+            nn.ReLU(inplace=True),
+            nn.Dropout(0.2),
+            nn.Linear(hidden_dim, hidden_dim // 2),
+            nn.ReLU(inplace=True),
+        )
+        feat_dim = hidden_dim // 2
+        self.cycle_head = nn.Linear(feat_dim, 2)
+        self.stable_head = nn.Linear(feat_dim, 2)
+        self.count_head = nn.Sequential(nn.Linear(feat_dim, num_states), nn.Softmax(dim=-1))
 
     def forward(self, x: torch.Tensor) -> Dict[str, torch.Tensor]:
         feat = self.encoder(x)
