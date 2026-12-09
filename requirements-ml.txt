@@ -1,2 +1,4 @@
 # Deliverable 3 (dataset + NN experiment). Not needed for the core library or the GUI.
 numpy>=1.24
+torch>=2.0
+scikit-learn>=1.3

@@ -59,8 +59,8 @@ QSpinBox {{
     background: #2b2d38;
     border: 1px solid #3a3c4a;
     border-radius: 8px;
-    padding: 0 6px;
-    min-height: 30px;
+    padding: 6px 12px;
+    min-height: 24px;
 }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0px; height: 0px; border: none; }}
 QSpinBox:focus {{ border-color: {ACCENT}; }}
