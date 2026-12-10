@@ -64,7 +64,7 @@ QSpinBox {{
 }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0px; height: 0px; border: none; }}
 QSpinBox:focus {{ border-color: {ACCENT}; }}
-QPushButton:disabled, QSpinBox:disabled {{ color: #5a5c68; background: #23242d; border-color: #2e303b; }}
+QPushButton:disabled, QPushButton#primary:disabled, QSpinBox:disabled {{ color: #5a5c68; background: #23242d; border-color: #2e303b; }}
 QComboBox::drop-down {{ border: none; width: 28px; }}
 QComboBox::down-arrow {{ image: url("{ARROW_ICON}"); width: 12px; height: 12px; }}
 QComboBox QAbstractItemView {{

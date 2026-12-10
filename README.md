@@ -113,7 +113,7 @@ pip install -r requirements.txt
 python run_gui.py
 ```
 
-- **Left:** the grid. Click a cell to change its state, or drag to paint.
+- **Left:** the grid. Click a cell to change its state, or drag to paint. The **Grid size** box above it switches between 16×16 (the size FateCNN was trained on), 24, 32, 40 (default), 64 and 100; a new size starts from a random grid of the current game, and every button (Step, Questions, Predict Q2/Q4/Q5, Verify Exact) then works on that grid. Opening a dataset or loading a file sets the box to that grid's size.
 - **Right:** pick the game, then Play / Step / Random / Clear and adjust the speed. **Run tests** runs the test suite and shows the results.
 - **Save / Load:** stores the current grid, rules and generation number in a JSON file (via `StorageManager`) and loads it back. Files made by `demo_deliverable2.py` can be loaded too.
 - **Dataset:** *Open dataset…* opens a `dataset.npz` made by `generate_dataset.py` (e.g. `data/game_of_life/dataset.npz`). The episode's first generation goes on the grid; ◀ / ▶ / *Random* (or typing a number) change the episode. Play / Step then run it with the engine, and below the buttons you see the episode's split and labels and whether each generation is the same as the one stored in the dataset. Needs NumPy (`requirements-ml.txt`).

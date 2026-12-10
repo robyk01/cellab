@@ -1,5 +1,8 @@
 from __future__ import annotations
 import random
+import sys
+import threading
+import time
 import unittest
 from dataclasses import dataclass
 from functools import partial
@@ -21,13 +24,18 @@ from cellab.core.presets import create_automaton, list_presets, load_preset
 from cellab.core.storage import StorageManager
 from cellab import nlp
 from .grid_view import GridView
+from .spinner import Spinner
 
 try:
     from cellab.ml.predictor import NeuralPredictor
-except ImportError:  # PyTorch optional when running symbolic-only mode
+    TORCH_ERROR = ""
+except ImportError as _error:  # PyTorch optional when running symbolic-only mode
     NeuralPredictor = None  # type: ignore[assignment]
+    TORCH_ERROR = str(_error)
 
-GRID_SIZE = 40
+GRID_SIZE = 40  # default size of the square grid on screen
+GRID_SIZES = (16, 24, 32, 40, 64, 100)  # choices in the "Grid size" box above the grid
+CNN_TRAIN_SIZE = 16  # FateCNN was trained on 16x16 episodes (data/<game>/)
 MAX_HISTORY = 200  # keep memory bounded while the simulation runs for a long time
 MAX_TRACKED_STATES = 20_000  # cycle detection remembers up to this many grids (~32 MB for 40x40)
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -117,6 +125,7 @@ class MainWindow(QMainWindow):
         self.game: GameInfo
         self.generation = 0
         self.paint_state = 1
+        self.grid_size = GRID_SIZE  # size used by game changes, Random and the size box
         # Cycle detection: grid state -> first generation it was seen at
         self.seen_states: Dict[bytes, int] = {}
         self.cycle_found = False
@@ -125,6 +134,8 @@ class MainWindow(QMainWindow):
         self.dataset_folder: Optional[Path] = None
         self.dataset_preset = None
         self.episode: Optional[int] = None  # None = the grid is not a dataset episode
+        # Questions panel: the question running in a background thread (None = idle)
+        self._qa_job: Optional[dict] = None
         self.predictor = NeuralPredictor(PROJECT_ROOT / "checkpoints") if NeuralPredictor is not None else None
 
         self.timer = QTimer(self)
@@ -146,6 +157,18 @@ class MainWindow(QMainWindow):
         grid_card = QFrame(objectName="gridCard")
         grid_layout = QVBoxLayout(grid_card)
         grid_layout.setContentsMargins(14, 14, 14, 12)
+        size_row = QHBoxLayout()
+        size_row.setSpacing(8)
+        size_row.addWidget(QLabel("Grid size", objectName="message"))
+        self.size_combo = QComboBox()
+        for n in GRID_SIZES:
+            label = f"{n} × {n}" + ("  (CNN training size)" if n == CNN_TRAIN_SIZE else "")
+            self.size_combo.addItem(label, (n, n))
+        self.size_combo.setCurrentIndex(GRID_SIZES.index(GRID_SIZE))
+        self.size_combo.currentIndexChanged.connect(self._on_size_changed)
+        size_row.addWidget(self.size_combo)
+        size_row.addStretch(1)
+        grid_layout.addLayout(size_row)
         self.grid_view = GridView()
         self.grid_view.cell_pressed.connect(self.on_cell_pressed)
         self.grid_view.cell_dragged.connect(self.on_cell_dragged)
@@ -291,11 +314,26 @@ class MainWindow(QMainWindow):
         self.qa_n_spin.setRange(1, 500)
         self.qa_n_spin.setValue(100)
         self.qa_n_spin.setPrefix("N = ")
-        ask_button = QPushButton("Ask", objectName="primary")
-        ask_button.clicked.connect(self.run_question_query)
+        # The style sheet padding does not reach the text box inside a QSpinBox
+        self.qa_n_spin.lineEdit().setTextMargins(10, 0, 10, 0)
+        self.ask_button = QPushButton("Ask", objectName="primary")
+        self.ask_button.clicked.connect(self.run_question_query)
         qa_row.addWidget(self.qa_n_spin, 1)
-        qa_row.addWidget(ask_button)
+        qa_row.addWidget(self.ask_button)
         side.addLayout(qa_row)
+
+        # Shown while a question runs (large N can take a few seconds)
+        busy_row = QHBoxLayout()
+        busy_row.setSpacing(8)
+        self.qa_spinner = Spinner()
+        self.qa_busy_label = QLabel(objectName="message")
+        self.qa_busy_label.hide()
+        busy_row.addWidget(self.qa_spinner)
+        busy_row.addWidget(self.qa_busy_label, 1)
+        side.addLayout(busy_row)
+        self.qa_poll_timer = QTimer(self)
+        self.qa_poll_timer.setInterval(100)
+        self.qa_poll_timer.timeout.connect(self._poll_question)
 
         self.qa_pattern_input = QPlainTextEdit()
         self.qa_pattern_input.setPlainText("1 1 1")
@@ -368,12 +406,12 @@ class MainWindow(QMainWindow):
     def load_game(self, name: str) -> None:
         self.stop()
         self.game = GAMES[name]
-        self.ca = self.game.factory(width=GRID_SIZE, height=GRID_SIZE)
+        self.ca = self.game.factory(width=self.grid_size, height=self.grid_size)
         self._update_legend()
-        self._update_nn_controls()
         self.nl_message.clear()
         self.nn_output.clear()
         self.qa_output.clear()
+        self._update_nn_controls()  # after clearing, so a "PyTorch missing" note stays visible
         self.randomize()
 
     def _update_legend(self) -> None:
@@ -405,6 +443,43 @@ class MainWindow(QMainWindow):
         self.generation += 1
         self.check_for_cycle()
         self.refresh()
+
+    # ---- grid size ------------------------------------------------------
+
+    def _on_size_changed(self, index: int) -> None:
+        """New square grid of the chosen size, same game, random start (like Random)."""
+        width, height = self.size_combo.itemData(index)
+        if (width, height) == (self.ca.width, self.ca.height):
+            return
+        self.stop()
+        self.grid_size = width
+        self.ca = CellularAutomaton(
+            width=width,
+            height=height,
+            num_states=self.ca.num_states,
+            rules=list(self.ca.rules),
+            boundary_mode=self.ca.boundary_mode,
+            neighborhood=self.ca.neighborhood,
+            name=self.ca.name,
+            experiment_params=dict(self.ca.experiment_params),
+        )
+        self.nn_output.clear()
+        self.qa_output.clear()
+        self._update_nn_controls()
+        self.randomize()
+
+    def _sync_size_combo(self) -> None:
+        """Shows the size of a grid loaded from a file or dataset (adds it to the list if new)."""
+        size = (self.ca.width, self.ca.height)
+        index = self.size_combo.findData(size)
+        if index < 0:
+            self.size_combo.addItem(f"{size[0]} × {size[1]}", size)
+            index = self.size_combo.count() - 1
+        self.size_combo.blockSignals(True)  # don't replace the loaded grid with a random one
+        self.size_combo.setCurrentIndex(index)
+        self.size_combo.blockSignals(False)
+        if size[0] == size[1]:
+            self.grid_size = size[0]
 
     # ---- cycle detection ------------------------------------------------
 
@@ -542,6 +617,7 @@ class MainWindow(QMainWindow):
         else:
             self.game = self._generic_game(preset.num_states)
         self._update_legend()
+        self._sync_size_combo()
         self._update_nn_controls()
         self.generation = 0
         self.reset_cycle_tracking()
@@ -632,6 +708,7 @@ class MainWindow(QMainWindow):
         else:
             self.game = self._generic_game(ca.num_states)
         self._update_legend()
+        self._sync_size_combo()
         self._update_nn_controls()
         self.reset_cycle_tracking()
         self.refresh()
@@ -677,77 +754,135 @@ class MainWindow(QMainWindow):
         return rows
 
     def run_question_query(self) -> None:
-        """Answers any of the 5 CelLab questions for arbitrary N using SimulationAnalyzer."""
+        """
+        Answers any of the 5 CelLab questions for arbitrary N using SimulationAnalyzer.
+        The simulation runs in a background thread on a copy of the grid, so the window
+        stays responsive and shows a spinner; _poll_question shows the answer when done.
+        """
+        if self._qa_job is not None:
+            return
         self.stop()
         q_idx = self.qa_combo.currentIndex()
         n = int(self.qa_n_spin.value())
-
-        # Fresh probe starting from the currently displayed grid
-        probe = CellularAutomaton(
-            width=self.ca.width,
-            height=self.ca.height,
-            num_states=self.ca.num_states,
-            rules=list(self.ca.rules),
-            initial_grid=self.ca.grid,
-            boundary_mode=self.ca.boundary_mode,
-            neighborhood=self.ca.neighborhood,
-            name=self.ca.name,
-        )
-
-        if q_idx == 0:  # Q1: State after N steps (advance live grid by N steps)
-            start_gen = self.generation
-            for _ in range(n):
-                self.ca.step()
-                del self.ca.history[:-MAX_HISTORY]
-                self.generation += 1
-                self.check_for_cycle()
-            self.refresh()
-            counts = ", ".join(
-                f"{name}: {self.ca.grid.count_cells_of_type(s)}"
-                for s, name in enumerate(self.game.state_names)
-            )
-            self.qa_output.setPlainText(
-                f"Q1: Advanced +{n} steps (gen {start_gen} -> {self.generation}).\n"
-                f"Grid updated on canvas.\nCounts: {counts}"
-            )
-        elif q_idx == 1:  # Q2: Reaches stable state?
-            stable = SimulationAnalyzer.reaches_stable_state(probe, max_steps=n)
-            if stable is not None:
-                self.qa_output.setPlainText(
-                    f"Q2: Reaches stable state at +{stable} steps (gen {self.generation + stable})."
-                )
-            else:
-                self.qa_output.setPlainText(f"Q2: Does NOT stabilize within {n} steps.")
-        elif q_idx == 2:  # Q3: Pattern occurs?
+        pattern = None
+        if q_idx == 2:
             try:
                 pattern = self._parse_pattern(self.qa_pattern_input.toPlainText(), self.ca.num_states)
             except ValueError as err:
                 self.qa_output.setPlainText(f"Q3 invalid pattern: {err}")
                 return
-            step_idx = SimulationAnalyzer.pattern_occurs(probe, pattern, max_steps=n)
-            if step_idx is not None:
-                self.qa_output.setPlainText(
-                    f"Q3: Pattern FOUND at +{step_idx} steps (gen {self.generation + step_idx})."
-                )
-            else:
-                self.qa_output.setPlainText(f"Q3: Pattern NOT found within {n} steps.")
-        elif q_idx == 3:  # Q4: Cell counts after N steps
-            end_grid = SimulationAnalyzer.state_after_n(probe, n)
-            counts = "\n".join(
-                f"  {name}: {end_grid.count_cells_of_type(s)}"
+
+        # Independent copy of the displayed grid (its index 0 = the current generation)
+        sim = self.ca.clone()
+        sim.history = []
+        job = {
+            "q": q_idx, "n": n, "ca": self.ca, "generation": self.generation,
+            "result": None, "error": None, "done": False, "start": time.perf_counter(),
+        }
+
+        def work() -> None:
+            try:
+                job["result"] = self._answer_question(q_idx, n, sim, pattern)
+            except Exception as error:  # shown in the answer box
+                job["error"] = error
+            finally:
+                job["done"] = True
+
+        self._qa_job = job
+        self._set_question_busy(True)
+        self._poll_question()
+        threading.Thread(target=work, daemon=True).start()
+        self.qa_poll_timer.start()
+
+    @staticmethod
+    def _answer_question(q_idx: int, n: int, sim: CellularAutomaton, pattern):
+        """Runs in the background thread. Uses only `sim`, never the window or its grid."""
+        if q_idx == 0:  # Q1: the N new generations, to be put on the canvas afterwards
+            sim.run(n)
+            return sim.history[1:] + [sim.grid]
+        if q_idx == 1:
+            return SimulationAnalyzer.reaches_stable_state(sim, max_steps=n)
+        if q_idx == 2:
+            return SimulationAnalyzer.pattern_occurs(sim, pattern, max_steps=n)
+        if q_idx == 3:
+            return SimulationAnalyzer.state_after_n(sim, n)
+        return SimulationAnalyzer.detect_cycle(sim, max_steps=n)
+
+    def _set_question_busy(self, busy: bool) -> None:
+        for widget in (self.ask_button, self.qa_combo, self.qa_n_spin, self.qa_pattern_input):
+            widget.setEnabled(not busy)
+        if busy:
+            self.qa_spinner.start()
+            self.qa_busy_label.show()
+        else:
+            self.qa_spinner.stop()
+            self.qa_busy_label.hide()
+
+    def _poll_question(self) -> None:
+        """Called every 100 ms while a question runs: updates the timer, then shows the answer."""
+        job = self._qa_job
+        if job is None:
+            self.qa_poll_timer.stop()
+            return
+        elapsed = time.perf_counter() - job["start"]
+        if not job["done"]:
+            self.qa_busy_label.setText(f"Running Q{job['q'] + 1} for N = {job['n']}…  {elapsed:.1f} s")
+            return
+
+        self.qa_poll_timer.stop()
+        self._qa_job = None
+        self._set_question_busy(False)
+        if job["error"] is not None:
+            self.qa_output.setPlainText(f"Q{job['q'] + 1} failed: {job['error']}")
+            return
+
+        q_idx, n, result, gen = job["q"], job["n"], job["result"], job["generation"]
+        changed = job["ca"] is not self.ca or gen != self.generation
+        if changed and q_idx == 0:
+            self.qa_output.setPlainText(
+                "Q1: the grid changed while it was running, so the result was not applied. Ask again."
+            )
+            return
+
+        if q_idx == 0:  # Q1: State after N steps (advance live grid by N steps)
+            for grid in result:
+                self.ca.history.append(self.ca.grid)
+                self.ca.grid = grid
+                self.generation += 1
+                self.check_for_cycle()
+            del self.ca.history[:-MAX_HISTORY]
+            self.refresh()
+            counts = ", ".join(
+                f"{name}: {self.ca.grid.count_cells_of_type(s)}"
                 for s, name in enumerate(self.game.state_names)
             )
-            self.qa_output.setPlainText(f"Q4: Cell counts after +{n} steps (gen {self.generation + n}):\n{counts}")
-        elif q_idx == 4:  # Q5: Enters a cycle?
-            cycle = SimulationAnalyzer.detect_cycle(probe, max_steps=n)
-            if cycle is not None:
-                start_rel, period = cycle
-                self.qa_output.setPlainText(
-                    f"Q5: Enters a cycle at +{start_rel} steps (gen {self.generation + start_rel}),\n"
-                    f"period length = {period}."
-                )
+            text = (
+                f"Q1: Advanced +{n} steps (gen {gen} -> {self.generation}).\n"
+                f"Grid updated on canvas.\nCounts: {counts}"
+            )
+        elif q_idx == 1:  # Q2: Reaches stable state?
+            text = (f"Q2: Reaches stable state at +{result} steps (gen {gen + result})."
+                    if result is not None else f"Q2: Does NOT stabilize within {n} steps.")
+        elif q_idx == 2:  # Q3: Pattern occurs?
+            text = (f"Q3: Pattern FOUND at +{result} steps (gen {gen + result})."
+                    if result is not None else f"Q3: Pattern NOT found within {n} steps.")
+        elif q_idx == 3:  # Q4: Cell counts after N steps
+            counts = "\n".join(
+                f"  {name}: {result.count_cells_of_type(s)}"
+                for s, name in enumerate(self.game.state_names)
+            )
+            text = f"Q4: Cell counts after +{n} steps (gen {gen + n}):\n{counts}"
+        else:  # Q5: Enters a cycle?
+            if result is not None:
+                start_rel, period = result
+                text = (f"Q5: Enters a cycle at +{start_rel} steps (gen {gen + start_rel}),\n"
+                        f"period length = {period}.")
             else:
-                self.qa_output.setPlainText(f"Q5: No cycle detected within {n} steps.")
+                text = f"Q5: No cycle detected within {n} steps."
+
+        if changed:
+            text += f"\n(Answer for the grid as it was at generation {gen}, before it changed.)"
+        self.qa_output.setPlainText(f"{text}\nComputed in {elapsed:.1f} s.")
 
     # ---- neural network (Deliverable 3) ---------------------------------
 
@@ -756,7 +891,12 @@ class MainWindow(QMainWindow):
         self.predict_fate_button.setEnabled(has_fate)
 
         if self.predictor is None:
-            self.nn_output.setPlainText("PyTorch not installed; NN features disabled.")
+            # Say which Python is running, so a missing install is easy to fix
+            self.nn_output.setPlainText(
+                f"PyTorch not available, NN features disabled ({TORCH_ERROR}).\n"
+                f"This window runs: {sys.executable}\n"
+                f"Fix: \"{sys.executable}\" -m pip install -r requirements-ml.txt"
+            )
         elif not has_fate:
             self.nn_output.setPlainText(f"No trained FateCNN checkpoint found for '{self.game.key}'.")
 
